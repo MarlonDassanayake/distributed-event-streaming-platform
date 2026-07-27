@@ -1,0 +1,86 @@
+# 3-broker cluster + Prometheus + Grafana.
+#   make up      -> cluster + monitoring
+#   make bench   -> containerized load harness against the cluster
+name: streaming-platform
+
+x-broker: &broker
+  build:
+    context: .
+    target: broker
+  restart: unless-stopped
+  networks: [cluster-net]
+  environment: &broker-env
+    BROKER_CLUSTER_MEMBERS: 1@broker1:9092,2@broker2:9092,3@broker3:9092
+    BROKER_DATA_DIR: /var/lib/broker
+    BROKER_METRICS_PORT: "9394"
+
+services:
+  broker1:
+    <<: *broker
+    container_name: streaming-broker1
+    environment:
+      <<: *broker-env
+      BROKER_ID: "1"
+    volumes: [broker1-data:/var/lib/broker]
+    ports: ["19092:9092", "9394:9394"]
+
+  broker2:
+    <<: *broker
+    container_name: streaming-broker2
+    environment:
+      <<: *broker-env
+      BROKER_ID: "2"
+    volumes: [broker2-data:/var/lib/broker]
+    ports: ["19093:9092", "9395:9394"]
+
+  broker3:
+    <<: *broker
+    container_name: streaming-broker3
+    environment:
+      <<: *broker-env
+      BROKER_ID: "3"
+    volumes: [broker3-data:/var/lib/broker]
+    ports: ["19094:9092", "9396:9394"]
+
+  prometheus:
+    image: prom/prometheus:v2.53.0
+    container_name: streaming-prometheus
+    networks: [cluster-net]
+    volumes:
+      - ./deploy/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    ports: ["9090:9090"]
+
+  grafana:
+    image: grafana/grafana:11.1.0
+    container_name: streaming-grafana
+    networks: [cluster-net]
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Admin
+      GF_AUTH_DISABLE_LOGIN_FORM: "true"
+    volumes:
+      - ./deploy/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./deploy/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    ports: ["3000:3000"]
+    depends_on: [prometheus]
+
+  # Load harness; runs inside the cluster network so broker hostnames resolve.
+  # Started explicitly: docker compose run --rm bench <mode> [--option value ...]
+  bench:
+    build:
+      context: .
+      target: bench
+    profiles: [bench]
+    networks: [cluster-net]
+    environment:
+      BENCH_HOST_DESCRIPTION: ${BENCH_HOST_DESCRIPTION:-}
+    volumes:
+      - ./:/out
+
+networks:
+  cluster-net:
+
+volumes:
+  broker1-data:
+  broker2-data:
+  broker3-data:
